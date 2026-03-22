@@ -26,6 +26,10 @@ let apiHealth = {
     config: false
 };
 
+// WebSocket management
+let socket = null;
+let isWebSocketConnected = false;
+
 // ============================================================================
 // API Functions
 // ============================================================================
@@ -46,6 +50,93 @@ async function fetchWithTimeout(url, timeout = 5000) {
     } catch (error) {
         clearTimeout(timeoutId);
         throw error;
+    }
+}
+
+// ============================================================================
+// WebSocket Functions
+// ============================================================================
+
+/**
+ * Initialize WebSocket connection with graceful fallback to polling
+ */
+function initWebSocket() {
+    try {
+        console.log('WebSocket: Attempting connection to server...');
+
+        // Determine socket server URL
+        const socketUrl = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+            ? 'http://localhost:5000'
+            : window.location.origin;
+
+        // Create socket connection with reconnection enabled
+        socket = io(socketUrl, {
+            reconnection: true,
+            reconnectionDelay: 1000,
+            reconnectionDelayMax: 5000,
+            reconnectionAttempts: 5
+        });
+
+        // Connection successful
+        socket.on('connect', () => {
+            console.log('WebSocket connected');
+            isWebSocketConnected = true;
+            setOnlineIndicator();
+        });
+
+        // Disconnection handler
+        socket.on('disconnect', (reason) => {
+            console.log('WebSocket disconnected:', reason);
+            isWebSocketConnected = false;
+            // Polling will continue as fallback, so don't show offline
+        });
+
+        // Error handler
+        socket.on('error', (error) => {
+            console.error('WebSocket error:', error);
+            isWebSocketConnected = false;
+        });
+
+        // Handle results updates from server
+        socket.on('results_updated', (data) => {
+            console.log('WebSocket: Results updated');
+            if (data.results) {
+                updateResultsTable(data.results);
+            }
+            if (data.timestamp) {
+                updateTimestamp(data.timestamp);
+            }
+        });
+
+        // Handle trends updates from server
+        socket.on('trends_updated', (data) => {
+            console.log('WebSocket: Trends updated');
+            if (typeof data.total !== 'undefined') {
+                const totalElement = document.getElementById('total-count');
+                if (totalElement) {
+                    totalElement.textContent = data.total;
+                }
+            }
+            if (typeof data.avg_score !== 'undefined') {
+                const avgElement = document.getElementById('avg-score');
+                if (avgElement) {
+                    avgElement.textContent = parseFloat(data.avg_score).toFixed(4);
+                }
+            }
+            if (data.timestamp) {
+                updateTimestamp(data.timestamp);
+            }
+        });
+
+        // Connection response
+        socket.on('connection_response', (data) => {
+            console.log('WebSocket: Connection confirmed by server', data);
+        });
+
+    } catch (error) {
+        console.error('WebSocket initialization failed, falling back to polling:', error);
+        isWebSocketConnected = false;
+        // Polling will continue automatically
     }
 }
 
@@ -396,10 +487,14 @@ async function refreshDashboard() {
  * Initialize the dashboard on page load
  */
 function initializeDashboard() {
-    // Perform initial load
+    // Attempt WebSocket connection first
+    initWebSocket();
+
+    // Perform initial load via polling
     refreshDashboard();
 
-    // Set up polling interval
+    // Set up polling interval as fallback
+    // WebSocket will push updates when available, polling provides fallback
     setInterval(refreshDashboard, REFRESH_INTERVAL);
 }
 

@@ -10,14 +10,24 @@ Provides endpoints for:
 
 from flask import Flask, jsonify, request
 from flask_cors import CORS
+from flask_socketio import SocketIO, emit
 from datetime import datetime
 import json
 import yaml
 import os
+import threading
+import time
 
-# Initialize Flask app
-app = Flask(__name__)
+# Initialize Flask app with static file configuration
+# Serve static files from dashboard folder
+app = Flask(__name__, static_folder='dashboard', static_url_path='')
 CORS(app)
+
+# Initialize SocketIO for WebSocket support
+socketio = SocketIO(app, cors_allowed_origins="*")
+
+# Flag to prevent multiple background threads
+_update_thread_started = False
 
 
 # ============================================================================
@@ -108,6 +118,17 @@ def get_default_config():
 def get_iso_timestamp():
     """Return current timestamp in ISO format."""
     return datetime.now().isoformat()
+
+
+# ============================================================================
+# Dashboard Route
+# ============================================================================
+
+@app.route('/')
+@app.route('/dashboard')
+def serve_dashboard():
+    """Serve the dashboard HTML."""
+    return app.send_static_file('index.html')
 
 
 # ============================================================================
@@ -338,6 +359,96 @@ def run_task():
 
 
 # ============================================================================
+# WebSocket Handlers
+# ============================================================================
+
+@socketio.on('connect')
+def handle_connect():
+    """Handle WebSocket client connection."""
+    print(f'Client connected')
+    emit('connection_response', {
+        'status': 'connected',
+        'message': 'Connected to AutoResearch Dashboard',
+        'timestamp': get_iso_timestamp()
+    })
+    # Start background update thread if not already running
+    start_background_updates()
+
+
+@socketio.on('disconnect')
+def handle_disconnect():
+    """Handle WebSocket client disconnection."""
+    print(f'Client disconnected')
+
+
+def start_background_updates():
+    """
+    Start background thread that emits updates to all connected clients.
+    Uses a guard flag to prevent multiple threads.
+    """
+    global _update_thread_started
+
+    if _update_thread_started:
+        return
+
+    _update_thread_started = True
+
+    def emit_updates():
+        """Background thread function that emits updates every 3 seconds."""
+        while True:
+            try:
+                time.sleep(3)  # Match polling interval
+
+                # Get latest results and trends
+                results = load_results(limit=20)
+                trends = get_trends_data()
+
+                # Emit to all connected clients
+                socketio.emit('results_updated', {
+                    'results': results,
+                    'timestamp': get_iso_timestamp()
+                })
+
+                socketio.emit('trends_updated', {
+                    'total': trends['total_experiments'],
+                    'avg_score': trends['avg_score'],
+                    'timestamp': get_iso_timestamp()
+                })
+            except Exception as e:
+                print(f'Error in background update thread: {e}')
+                # Continue even if there's an error
+                pass
+
+    # Start daemon thread so it doesn't prevent shutdown
+    thread = threading.Thread(target=emit_updates, daemon=True)
+    thread.start()
+    print('Background update thread started')
+
+
+def get_trends_data():
+    """
+    Helper function to get trends data without making HTTP request.
+    Returns dict with total_experiments and avg_score.
+    """
+    results = load_results()
+
+    if not results:
+        return {
+            'total_experiments': 0,
+            'avg_score': 0.0
+        }
+
+    # Calculate overall average score
+    total_score = sum(r.get('success_score', 0) for r in results)
+    avg_score = total_score / len(results) if results else 0.0
+
+    return {
+        'total_experiments': len(results),
+        'avg_score': round(avg_score, 4)
+    }
+
+
+# ============================================================================
 # Error Handlers
 # ============================================================================
 
@@ -364,4 +475,4 @@ def server_error(error):
 # ============================================================================
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    socketio.run(app, host='0.0.0.0', port=5000, debug=True, allow_unsafe_werkzeug=True)
