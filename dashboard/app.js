@@ -9,71 +9,152 @@
 // Configuration
 // ============================================================================
 
-const API_BASE = 'http://localhost:5000/api';
+// Issue #1: Make API URL configurable instead of hardcoded
+const API_BASE = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? 'http://localhost:5000/api'
+    : window.location.origin + '/api';
+
 const REFRESH_INTERVAL = 3000; // 3 seconds
-let lastOnlineCheck = null;
+
+// Issue #3 & #6: Track refresh state to prevent overlapping requests
+let isRefreshing = false;
+
+// Issue #5: Track health of individual endpoints
+let apiHealth = {
+    trends: false,
+    results: false,
+    config: false
+};
 
 // ============================================================================
 // API Functions
 // ============================================================================
 
 /**
+ * Issue #2: Fetch with timeout to prevent indefinite hanging
+ * @param {string} url - The URL to fetch
+ * @param {number} timeout - Timeout in milliseconds (default: 5000)
+ * @returns {Promise<Response>}
+ */
+async function fetchWithTimeout(url, timeout = 5000) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeout);
+    try {
+        const response = await fetch(url, { signal: controller.signal });
+        clearTimeout(timeoutId);
+        return response;
+    } catch (error) {
+        clearTimeout(timeoutId);
+        throw error;
+    }
+}
+
+/**
+ * Issue #5: Update API health status for individual endpoint
+ */
+function updateApiHealth(endpoint, status) {
+    apiHealth[endpoint] = status;
+    // Only show online if ALL endpoints are healthy
+    if (apiHealth.trends && apiHealth.results && apiHealth.config) {
+        setOnlineIndicator();
+    } else {
+        setOfflineIndicator();
+    }
+}
+
+/**
  * Fetch trends and statistics from the backend
+ * Issue #2: Uses fetchWithTimeout
+ * Issue #4: Validates required fields before using
+ * Issue #5: Updates health status
  */
 async function fetchTrends() {
     try {
-        const response = await fetch(`${API_BASE}/trends`);
+        const response = await fetchWithTimeout(`${API_BASE}/trends`);
         if (!response.ok) {
             throw new Error(`HTTP ${response.status}`);
         }
         const data = await response.json();
+
+        // Issue #4: Validate required fields
+        if (!data.category_stats || typeof data.category_stats !== 'object') {
+            console.warn('Invalid category_stats from API, using empty object');
+            data.category_stats = {};
+        }
+        if (typeof data.total_experiments !== 'number') {
+            data.total_experiments = 0;
+        }
+        if (typeof data.avg_score !== 'number') {
+            data.avg_score = 0;
+        }
+
         updateStatsPanel(data);
         updateCategoryBreakdown(data.category_stats);
-        setOnlineIndicator();
+        updateApiHealth('trends', true);
         return data;
     } catch (error) {
         console.error('Error fetching trends:', error);
-        setOfflineIndicator();
+        updateApiHealth('trends', false);
         return null;
     }
 }
 
 /**
  * Fetch latest results from the backend
+ * Issue #2: Uses fetchWithTimeout
+ * Issue #4: Validates required fields before using
+ * Issue #5: Updates health status
  */
 async function fetchResults() {
     try {
-        const response = await fetch(`${API_BASE}/results?limit=20`);
+        const response = await fetchWithTimeout(`${API_BASE}/results?limit=20`);
         if (!response.ok) {
             throw new Error(`HTTP ${response.status}`);
         }
         const data = await response.json();
+
+        // Issue #4: Validate results array
+        if (!Array.isArray(data.results)) {
+            console.warn('Invalid results from API, using empty array');
+            data.results = [];
+        }
+
         updateResultsTable(data.results);
-        setOnlineIndicator();
+        updateApiHealth('results', true);
         return data;
     } catch (error) {
         console.error('Error fetching results:', error);
-        setOfflineIndicator();
+        updateApiHealth('results', false);
         return null;
     }
 }
 
 /**
  * Fetch configuration from the backend
+ * Issue #2: Uses fetchWithTimeout
+ * Issue #4: Validates required fields before using
+ * Issue #5: Updates health status
  */
 async function fetchConfig() {
     try {
-        const response = await fetch(`${API_BASE}/config`);
+        const response = await fetchWithTimeout(`${API_BASE}/config`);
         if (!response.ok) {
             throw new Error(`HTTP ${response.status}`);
         }
         const data = await response.json();
+
+        // Issue #4: Validate autonomy_level field
+        if (typeof data.autonomy_level !== 'string') {
+            console.warn('Invalid autonomy_level from API, using default');
+            data.autonomy_level = 'semi';
+        }
+
         updateConfigDisplay(data);
-        setOnlineIndicator();
+        updateApiHealth('config', true);
         return data;
     } catch (error) {
         console.error('Error fetching config:', error);
-        setOfflineIndicator();
+        updateApiHealth('config', false);
         return null;
     }
 }
@@ -194,7 +275,7 @@ function updateCategoryBreakdown(categoryStats) {
         return `
             <div class="category-card">
                 <div class="category-name">${escapeHtml(category)}</div>
-                <div class="category-count">${count}</div>
+                <div class="category-count">${formatNumber(count)}</div>
                 <div class="category-count-label">Experiments</div>
                 <div class="category-avg-label">Average Score</div>
                 <div class="category-avg">${avgScore.toFixed(4)}</div>
@@ -236,8 +317,6 @@ function setOnlineIndicator() {
     if (text) {
         text.textContent = 'Online';
     }
-
-    lastOnlineCheck = Date.now();
 }
 
 /**
@@ -275,24 +354,38 @@ function escapeHtml(text) {
     return text.replace(/[&<>"']/g, m => map[m]);
 }
 
+/**
+ * Minor improvement: Format numbers with comma separators for readability
+ */
+function formatNumber(num) {
+    return Math.floor(num).toLocaleString();
+}
+
 // ============================================================================
 // Polling Loop
 // ============================================================================
 
 /**
  * Perform a complete refresh cycle
+ * Issue #3: Prevents race conditions by tracking in-flight requests
+ * Issue #6: Prevents request deduplication (handled by isRefreshing flag)
  */
 async function refreshDashboard() {
-    console.log('[Dashboard] Refresh cycle started');
+    if (isRefreshing) {
+        return; // Skip if refresh is already in progress
+    }
 
-    // Fetch all data in parallel
-    await Promise.all([
-        fetchTrends(),
-        fetchResults(),
-        fetchConfig()
-    ]);
-
-    console.log('[Dashboard] Refresh cycle completed');
+    isRefreshing = true;
+    try {
+        // Fetch all data in parallel
+        await Promise.all([
+            fetchTrends(),
+            fetchResults(),
+            fetchConfig()
+        ]);
+    } finally {
+        isRefreshing = false;
+    }
 }
 
 // ============================================================================
@@ -303,15 +396,11 @@ async function refreshDashboard() {
  * Initialize the dashboard on page load
  */
 function initializeDashboard() {
-    console.log('[Dashboard] Initializing...');
-
     // Perform initial load
     refreshDashboard();
 
     // Set up polling interval
     setInterval(refreshDashboard, REFRESH_INTERVAL);
-
-    console.log(`[Dashboard] Polling started (interval: ${REFRESH_INTERVAL}ms)`);
 }
 
 // Wait for DOM to be ready before initializing
