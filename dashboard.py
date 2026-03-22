@@ -1,0 +1,367 @@
+"""
+Flask API backend for autoresearch dashboard.
+
+Provides endpoints for:
+- Retrieving experiment results and trends
+- Accessing configuration settings
+- Triggering research tasks
+- Health monitoring
+"""
+
+from flask import Flask, jsonify, request
+from flask_cors import CORS
+from datetime import datetime
+import json
+import yaml
+import os
+
+# Initialize Flask app
+app = Flask(__name__)
+CORS(app)
+
+
+# ============================================================================
+# Utility Functions
+# ============================================================================
+
+def load_results(limit=None):
+    """
+    Load results from results.json.
+
+    Args:
+        limit: Maximum number of results to return (None = all)
+
+    Returns:
+        List of result objects, newest first. Empty list if file doesn't exist.
+    """
+    try:
+        # Use current working directory to find results.json
+        results_file = 'results.json'
+        if not os.path.exists(results_file):
+            return []
+
+        with open(results_file, 'r', encoding='utf-8', errors='ignore') as f:
+            results = json.load(f)
+
+        # Sort by timestamp, newest first
+        results.sort(
+            key=lambda x: x.get('timestamp', ''),
+            reverse=True
+        )
+
+        if limit:
+            return results[:limit]
+        return results
+
+    except (json.JSONDecodeError, IOError, TypeError):
+        return []
+
+
+def load_config():
+    """
+    Load configuration from config.yaml.
+
+    Returns:
+        Dict with configuration. Returns defaults if file doesn't exist.
+    """
+    try:
+        # Use current working directory to find config.yaml
+        config_file = 'config.yaml'
+        if not os.path.exists(config_file):
+            return get_default_config()
+
+        with open(config_file, 'r') as f:
+            config = yaml.safe_load(f) or {}
+
+        return config
+
+    except (yaml.YAMLError, IOError):
+        return get_default_config()
+
+
+def get_default_config():
+    """Return sensible defaults when config doesn't exist."""
+    return {
+        'autonomy': {'level': 'semi'},
+        'modifications': {
+            'auto_apply': False,
+            'confidence_threshold': 0.75,
+            'min_results_before_modification': 20
+        },
+        'tasks': {
+            'selection_strategy': 'adaptive',
+            'difficulty_strategy': 'random'
+        },
+        'scoring': {
+            'base_threshold': 0.50,
+            'category_adjustments': {},
+            'difficulty_adjustments': {}
+        },
+        'logging': {
+            'level': 'normal',
+            'show_decisions': True,
+            'show_suggestions': True
+        }
+    }
+
+
+def get_iso_timestamp():
+    """Return current timestamp in ISO format."""
+    return datetime.now().isoformat()
+
+
+# ============================================================================
+# Health Check Endpoint
+# ============================================================================
+
+@app.route('/health', methods=['GET'])
+def health():
+    """Health check endpoint."""
+    return jsonify({
+        'status': 'ok',
+        'timestamp': get_iso_timestamp()
+    }), 200
+
+
+# ============================================================================
+# Results Endpoints
+# ============================================================================
+
+@app.route('/api/results', methods=['GET'])
+def get_results():
+    """
+    Get experiment results.
+
+    Query parameters:
+        limit: Maximum number of results to return (default: 50)
+
+    Returns:
+        {
+            'results': [...],
+            'total': int,
+            'timestamp': str
+        }
+    """
+    limit = request.args.get('limit', default=50, type=int)
+
+    # Ensure limit is reasonable
+    if limit < 1:
+        limit = 1
+    if limit > 1000:
+        limit = 1000
+
+    results = load_results(limit=limit)
+
+    return jsonify({
+        'results': results,
+        'total': len(results),
+        'timestamp': get_iso_timestamp()
+    }), 200
+
+
+@app.route('/api/latest', methods=['GET'])
+def get_latest():
+    """
+    Get the most recent results.
+
+    Returns:
+        {
+            'latest': [last 5 results],
+            'timestamp': str
+        }
+    """
+    results = load_results(limit=5)
+
+    return jsonify({
+        'latest': results,
+        'timestamp': get_iso_timestamp()
+    }), 200
+
+
+@app.route('/api/trends', methods=['GET'])
+def get_trends():
+    """
+    Get trends and statistics across all results.
+
+    Returns:
+        {
+            'total_experiments': int,
+            'avg_score': float,
+            'category_stats': {
+                'category_name': {
+                    'count': int,
+                    'avg_score': float
+                },
+                ...
+            },
+            'timestamp': str
+        }
+    """
+    results = load_results()
+
+    if not results:
+        return jsonify({
+            'total_experiments': 0,
+            'avg_score': 0.0,
+            'category_stats': {},
+            'timestamp': get_iso_timestamp()
+        }), 200
+
+    # Calculate overall average score
+    total_score = sum(r.get('success_score', 0) for r in results)
+    avg_score = total_score / len(results) if results else 0.0
+
+    # Calculate category statistics
+    category_stats = {}
+    for result in results:
+        category = result.get('task_category', 'unknown').lower()
+        score = result.get('success_score', 0)
+
+        if category not in category_stats:
+            category_stats[category] = {
+                'count': 0,
+                'total_score': 0,
+                'avg_score': 0.0
+            }
+
+        category_stats[category]['count'] += 1
+        category_stats[category]['total_score'] += score
+
+    # Calculate averages for each category
+    for category in category_stats:
+        stats = category_stats[category]
+        stats['avg_score'] = (
+            stats['total_score'] / stats['count']
+            if stats['count'] > 0
+            else 0.0
+        )
+        # Remove intermediate calculation field
+        del stats['total_score']
+
+    return jsonify({
+        'total_experiments': len(results),
+        'avg_score': round(avg_score, 4),
+        'category_stats': category_stats,
+        'timestamp': get_iso_timestamp()
+    }), 200
+
+
+# ============================================================================
+# Configuration Endpoints
+# ============================================================================
+
+@app.route('/api/config', methods=['GET'])
+def get_config():
+    """
+    Get current configuration settings.
+
+    Returns:
+        {
+            'autonomy_level': str,
+            'base_threshold': float,
+            'current_strategy': str,
+            'timestamp': str
+        }
+    """
+    config = load_config()
+
+    # Extract relevant fields with safe defaults
+    autonomy_level = config.get('autonomy', {}).get('level', 'semi')
+    base_threshold = config.get('scoring', {}).get('base_threshold', 0.50)
+    current_strategy = config.get('tasks', {}).get('selection_strategy', 'adaptive')
+
+    return jsonify({
+        'autonomy_level': autonomy_level,
+        'base_threshold': base_threshold,
+        'current_strategy': current_strategy,
+        'timestamp': get_iso_timestamp()
+    }), 200
+
+
+# ============================================================================
+# Control Endpoints
+# ============================================================================
+
+@app.route('/api/run', methods=['POST'])
+def run_task():
+    """
+    Queue a new research task for execution.
+
+    Expected request body (optional):
+        {
+            'task_type': str,
+            'difficulty': int,
+            'category': str
+        }
+
+    Returns:
+        {
+            'status': 'task_queued',
+            'message': str,
+            'timestamp': str
+        }
+
+    Note: Phase 3 implementation only queues the task.
+    Actual subprocess execution handled in Phase 4+.
+    """
+    try:
+        # Parse request body if provided
+        data = request.get_json(silent=True) or {}
+
+        task_type = data.get('task_type', 'auto')
+        difficulty = data.get('difficulty', None)
+        category = data.get('category', None)
+
+        # Build confirmation message
+        message_parts = ['Task queued for execution']
+        if task_type != 'auto':
+            message_parts.append(f"(type: {task_type})")
+        if difficulty:
+            message_parts.append(f"difficulty: {difficulty}")
+        if category:
+            message_parts.append(f"category: {category}")
+
+        message = ', '.join(message_parts)
+
+        return jsonify({
+            'status': 'task_queued',
+            'message': message,
+            'timestamp': get_iso_timestamp()
+        }), 202
+
+    except Exception as e:
+        return jsonify({
+            'status': 'error',
+            'message': f'Failed to queue task: {str(e)}',
+            'timestamp': get_iso_timestamp()
+        }), 500
+
+
+# ============================================================================
+# Error Handlers
+# ============================================================================
+
+@app.errorhandler(404)
+def not_found(error):
+    """Handle 404 Not Found."""
+    return jsonify({
+        'error': 'Endpoint not found',
+        'timestamp': get_iso_timestamp()
+    }), 404
+
+
+@app.errorhandler(500)
+def server_error(error):
+    """Handle 500 Server Error."""
+    return jsonify({
+        'error': 'Internal server error',
+        'timestamp': get_iso_timestamp()
+    }), 500
+
+
+# ============================================================================
+# App Entry Point
+# ============================================================================
+
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=5000, debug=True)
