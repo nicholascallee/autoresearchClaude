@@ -1,0 +1,443 @@
+"""
+research.py — Main Research Runner for autoresearch agent.
+
+Orchestrates the autonomous research loop:
+  1. Generate a research task (from tasks.py)
+  2. Run Claude Code CLI with the task prompt
+  3. Evaluate the output (using evaluation.py)
+  4. Log results to results.json and results.tsv
+  5. Return a ResearchResult for downstream processing
+
+Usage:
+    uv run research.py
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+import evaluation
+import tasks as task_module
+
+
+# ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+
+_RESULTS_JSON = Path(__file__).parent / "results.json"
+_RESULTS_TSV = Path(__file__).parent / "results.tsv"
+
+# TSV header written once when file doesn't exist
+_TSV_HEADER = "timestamp\ttask_id\tcategory\tdifficulty\tscore\tstatus\terror_or_note\n"
+
+
+# ---------------------------------------------------------------------------
+# ResearchResult dataclass
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ResearchResult:
+    """Full record of a single research experiment run."""
+
+    task_id: str
+    task_category: str
+    task_difficulty: int
+    timestamp: str                   # ISO 8601
+    execution_time: float            # seconds
+    max_time_budget: int             # seconds (from task)
+    claude_output: str               # truncated to 1000 chars for log
+    output_length: int               # full length before truncation
+    success_score: float             # 0.0–1.0
+    error: Optional[str]             # None on success
+    status: str                      # "RUNNING" | "COMPLETE" | "ERROR"
+
+    def to_dict(self) -> dict:
+        """Return a JSON-serialisable dict of all fields."""
+        return asdict(self)
+
+    def summary_line(self) -> str:
+        """Return a one-line human-readable summary."""
+        return (
+            f"[{self.status}] {self.task_id} | category={self.task_category} "
+            f"| difficulty={self.task_difficulty} | score={self.success_score:.4f} "
+            f"| time={self.execution_time:.1f}s | output_len={self.output_length}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# run_claude_task
+# ---------------------------------------------------------------------------
+
+
+def run_claude_task(
+    task_prompt: str,
+    timeout_seconds: int = 300,
+) -> tuple[str, float]:
+    """
+    Execute Claude Code CLI with *task_prompt* fed via stdin.
+
+    Returns:
+        (output_text, elapsed_seconds)
+
+    The output_text is the combined stdout+stderr from the process.
+    On timeout:  returns ("[TIMEOUT after <n>s]", elapsed)
+    On any error: returns ("[ERROR: <message>]", elapsed)
+    """
+    start = time.monotonic()
+
+    try:
+        result = subprocess.run(
+            ["claude", "--print", "--output-format", "text"],
+            input=task_prompt,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            encoding="utf-8",
+            errors="replace",
+        )
+        elapsed = time.monotonic() - start
+
+        # Combine stdout and stderr; prefer stdout if present
+        output = result.stdout or ""
+        if result.stderr:
+            output = output + ("\n" + result.stderr if output else result.stderr)
+
+        return output.strip(), elapsed
+
+    except subprocess.TimeoutExpired:
+        elapsed = time.monotonic() - start
+        return f"[TIMEOUT after {int(elapsed)}s]", elapsed
+
+    except FileNotFoundError:
+        elapsed = time.monotonic() - start
+        return "[ERROR: claude CLI not found — is it installed and on PATH?]", elapsed
+
+    except Exception as exc:  # noqa: BLE001
+        elapsed = time.monotonic() - start
+        return f"[ERROR: {exc}]", elapsed
+
+
+# ---------------------------------------------------------------------------
+# Logging helpers
+# ---------------------------------------------------------------------------
+
+
+def _append_tsv(result: ResearchResult) -> None:
+    """Append one row to results.tsv, writing the header if the file is new."""
+    write_header = not _RESULTS_TSV.exists() or _RESULTS_TSV.stat().st_size == 0
+    with _RESULTS_TSV.open("a", encoding="utf-8") as fh:
+        if write_header:
+            fh.write(_TSV_HEADER)
+        error_col = result.error or ""
+        fh.write(
+            f"{result.timestamp}\t{result.task_id}\t{result.task_category}\t"
+            f"{result.task_difficulty}\t{result.success_score}\t"
+            f"{result.status}\t{error_col}\n"
+        )
+
+
+def _save_json(result: ResearchResult) -> None:
+    """
+    Save the full ResearchResult to results.json.
+
+    If the file already exists and contains a JSON array, append to it.
+    If it contains a single object, convert to array then append.
+    Otherwise, create a new array.
+    """
+    new_entry = result.to_dict()
+
+    existing: list[dict] = []
+    if _RESULTS_JSON.exists() and _RESULTS_JSON.stat().st_size > 0:
+        try:
+            raw = json.loads(_RESULTS_JSON.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                existing = raw
+            elif isinstance(raw, dict):
+                existing = [raw]
+        except json.JSONDecodeError:
+            existing = []
+
+    existing.append(new_entry)
+    _RESULTS_JSON.write_text(
+        json.dumps(existing, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+
+
+def main() -> ResearchResult:
+    """
+    Orchestrate one full research loop iteration.
+
+    Steps:
+      1. Generate a unique task ID + pick a random task
+      2. Run Claude Code CLI
+      3. Evaluate output
+      4. Build ResearchResult
+      5. Print summary
+      6. Persist to results.json and results.tsv
+      7. Return ResearchResult
+    """
+    # --- 1. Generate task ---
+    now_ts = datetime.now(tz=timezone.utc)
+    task_id = f"exp_{int(now_ts.timestamp())}"
+    timestamp_iso = now_ts.isoformat(timespec="seconds")
+
+    task: Optional[task_module.ResearchTask] = None
+    task_error: Optional[str] = None
+
+    try:
+        task = task_module.get_random_task()
+        # Stamp the runtime task_id onto the task for traceability
+        task = task_module.ResearchTask(
+            task_id=task_id,
+            category=task.category,
+            prompt=task.prompt,
+            success_criteria=task.success_criteria,
+            difficulty=task.difficulty,
+            max_time_seconds=task.max_time_seconds,
+        )
+    except Exception as exc:  # noqa: BLE001
+        task_error = f"Task generation failed: {exc}"
+        print(f"[ERROR] {task_error}", file=sys.stderr)
+
+    if task is None:
+        # Cannot proceed without a task — return an ERROR result
+        result = ResearchResult(
+            task_id=task_id,
+            task_category="unknown",
+            task_difficulty=0,
+            timestamp=timestamp_iso,
+            execution_time=0.0,
+            max_time_budget=0,
+            claude_output="",
+            output_length=0,
+            success_score=0.0,
+            error=task_error,
+            status="ERROR",
+        )
+        _append_tsv(result)
+        _save_json(result)
+        return result
+
+    # --- 2. Run Claude Code CLI ---
+    print(f"\nRunning task: {task_id}  [{task.category} / difficulty {task.difficulty}]")
+    print(f"Time budget : {task.max_time_seconds}s")
+    print("-" * 60)
+
+    claude_output, elapsed = run_claude_task(
+        task.to_claude_prompt(),
+        timeout_seconds=task.max_time_seconds,
+    )
+
+    # --- 3. Evaluate ---
+    success_score = evaluation.evaluate_output(
+        claude_output,
+        task.category,
+        task.difficulty,
+    )
+
+    # --- 4. Determine status and error ---
+    error: Optional[str] = None
+    if claude_output.startswith("[ERROR"):
+        status = "ERROR"
+        error = claude_output
+    elif claude_output.startswith("[TIMEOUT"):
+        status = "ERROR"
+        error = claude_output
+    else:
+        status = "COMPLETE"
+
+    # Truncate output for storage (keep full length metric)
+    output_length = len(claude_output)
+    claude_output_truncated = claude_output[:1000]
+
+    result = ResearchResult(
+        task_id=task_id,
+        task_category=task.category,
+        task_difficulty=task.difficulty,
+        timestamp=timestamp_iso,
+        execution_time=round(elapsed, 3),
+        max_time_budget=task.max_time_seconds,
+        claude_output=claude_output_truncated,
+        output_length=output_length,
+        success_score=success_score,
+        error=error,
+        status=status,
+    )
+
+    # --- 5. Print summary ---
+    print(result.summary_line())
+
+    # --- 6. Persist ---
+    _save_json(result)
+    _append_tsv(result)
+    print(f"Results saved -> {_RESULTS_JSON}  /  {_RESULTS_TSV}")
+
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Self-test (run with: uv run research.py --test)
+# ---------------------------------------------------------------------------
+
+
+def _run_self_test() -> None:
+    """
+    Verify ResearchResult serialisation, JSON logging, and TSV logging
+    without making a real Claude Code CLI call.
+    """
+    import tempfile
+
+    _PASS = "\033[92mPASS\033[0m"
+    _FAIL = "\033[91mFAIL\033[0m"
+    failures = 0
+
+    def check(label: str, cond: bool) -> None:
+        nonlocal failures
+        status = _PASS if cond else _FAIL
+        print(f"  [{status}] {label}")
+        if not cond:
+            failures += 1
+
+    print("=" * 60)
+    print("research.py — self-test")
+    print("=" * 60)
+
+    # --- ResearchResult construction and serialisation ---
+    print("\n--- ResearchResult ---")
+    r = ResearchResult(
+        task_id="exp_1000000000",
+        task_category="coding",
+        task_difficulty=5,
+        timestamp="2026-03-22T15:30:00+00:00",
+        execution_time=12.345,
+        max_time_budget=300,
+        claude_output="Some truncated output",
+        output_length=2048,
+        success_score=0.85,
+        error=None,
+        status="COMPLETE",
+    )
+    d = r.to_dict()
+    check("to_dict returns dict", isinstance(d, dict))
+    check("task_id present", d["task_id"] == "exp_1000000000")
+    check("success_score present", d["success_score"] == 0.85)
+    check("error is None", d["error"] is None)
+
+    # JSON round-trip
+    json_str = json.dumps(d)
+    loaded = json.loads(json_str)
+    check("JSON round-trip preserves task_id", loaded["task_id"] == r.task_id)
+    check("JSON round-trip preserves score", loaded["success_score"] == r.success_score)
+
+    # summary_line
+    summary = r.summary_line()
+    check("summary_line is a non-empty string", isinstance(summary, str) and len(summary) > 0)
+    check("summary_line contains task_id", r.task_id in summary)
+    check("summary_line contains COMPLETE", "COMPLETE" in summary)
+
+    # --- TSV logging ---
+    print("\n--- TSV logging ---")
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".tsv", delete=False) as tmp:
+        tsv_path = Path(tmp.name)
+
+    # Monkey-patch the module-level path
+    global _RESULTS_TSV
+    original_tsv = _RESULTS_TSV
+    _RESULTS_TSV = tsv_path
+    _RESULTS_TSV.unlink(missing_ok=True)  # ensure fresh
+
+    _append_tsv(r)
+    lines = tsv_path.read_text(encoding="utf-8").splitlines()
+    check("TSV header written", lines[0].startswith("timestamp\t"))
+    check("TSV has one data row", len(lines) == 2)
+    check("TSV row contains task_id", r.task_id in lines[1])
+    check("TSV row contains COMPLETE", "COMPLETE" in lines[1])
+
+    # Append second row — no duplicate header
+    _append_tsv(r)
+    lines2 = tsv_path.read_text(encoding="utf-8").splitlines()
+    check("Second append doesn't duplicate header", len(lines2) == 3)
+
+    _RESULTS_TSV = original_tsv
+    tsv_path.unlink(missing_ok=True)
+
+    # --- JSON logging ---
+    print("\n--- JSON logging ---")
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
+        json_path = Path(tmp.name)
+
+    global _RESULTS_JSON
+    original_json = _RESULTS_JSON
+    _RESULTS_JSON = json_path
+    _RESULTS_JSON.unlink(missing_ok=True)
+
+    _save_json(r)
+    raw = json.loads(json_path.read_text(encoding="utf-8"))
+    check("JSON is a list after first save", isinstance(raw, list))
+    check("JSON list has one entry", len(raw) == 1)
+    check("Entry contains task_id", raw[0]["task_id"] == r.task_id)
+
+    # Second save appends
+    _save_json(r)
+    raw2 = json.loads(json_path.read_text(encoding="utf-8"))
+    check("JSON list has two entries after second save", len(raw2) == 2)
+
+    _RESULTS_JSON = original_json
+    json_path.unlink(missing_ok=True)
+
+    # --- run_claude_task error handling (no real CLI call) ---
+    print("\n--- run_claude_task error handling ---")
+    # Force FileNotFoundError by passing a nonsense binary name
+    import unittest.mock as mock
+
+    with mock.patch("subprocess.run", side_effect=FileNotFoundError):
+        out, elapsed = run_claude_task("test prompt", timeout_seconds=5)
+    check("FileNotFoundError -> [ERROR: ... not found ...]", out.startswith("[ERROR:"))
+    check("Elapsed is a float >= 0", isinstance(elapsed, float) and elapsed >= 0)
+
+    with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="claude", timeout=5)):
+        out2, elapsed2 = run_claude_task("test prompt", timeout_seconds=5)
+    check("TimeoutExpired -> [TIMEOUT ...]", out2.startswith("[TIMEOUT"))
+
+    # --- task generation integration ---
+    print("\n--- Task generation ---")
+    t = task_module.get_random_task()
+    check("get_random_task returns ResearchTask", isinstance(t, task_module.ResearchTask))
+    check("ResearchTask has to_claude_prompt()", callable(t.to_claude_prompt))
+    prompt = t.to_claude_prompt()
+    check("to_claude_prompt returns non-empty string", isinstance(prompt, str) and len(prompt) > 10)
+
+    # --- Summary ---
+    print("\n" + "=" * 60)
+    if failures == 0:
+        print("All self-tests passed.")
+    else:
+        print(f"{failures} self-test(s) FAILED.")
+    print("=" * 60)
+
+    sys.exit(0 if failures == 0 else 1)
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+if __name__ == "__main__":
+    if "--test" in sys.argv:
+        _run_self_test()
+    else:
+        main()
