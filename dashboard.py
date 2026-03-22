@@ -26,7 +26,8 @@ CORS(app)
 # Initialize SocketIO for WebSocket support
 socketio = SocketIO(app, cors_allowed_origins="*")
 
-# Flag to prevent multiple background threads
+# Thread-safe guard for background updates
+_thread_lock = threading.Lock()
 _update_thread_started = False
 
 
@@ -118,6 +119,74 @@ def get_default_config():
 def get_iso_timestamp():
     """Return current timestamp in ISO format."""
     return datetime.now().isoformat()
+
+
+def calculate_trends_stats(results=None):
+    """
+    Calculate trends statistics from results data.
+
+    Consolidates shared logic for trends calculation used in both
+    REST API endpoint and WebSocket background thread.
+
+    Args:
+        results: List of result dicts. If None, loads from results.json
+
+    Returns:
+        dict: {
+            'total_experiments': int,
+            'avg_score': float,
+            'category_stats': dict with category breakdown,
+            'timestamp': ISO formatted timestamp
+        }
+    """
+    if results is None:
+        results = load_results()
+
+    if not results:
+        return {
+            'total_experiments': 0,
+            'avg_score': 0.0,
+            'category_stats': {},
+            'timestamp': get_iso_timestamp()
+        }
+
+    # Calculate overall average score
+    total_score = sum(r.get('success_score', 0) for r in results)
+    avg_score = total_score / len(results) if results else 0.0
+
+    # Calculate category statistics
+    category_stats = {}
+    for result in results:
+        category = result.get('task_category', 'unknown').lower()
+        score = result.get('success_score', 0)
+
+        if category not in category_stats:
+            category_stats[category] = {
+                'count': 0,
+                'total_score': 0,
+                'avg_score': 0.0
+            }
+
+        category_stats[category]['count'] += 1
+        category_stats[category]['total_score'] += score
+
+    # Calculate averages for each category
+    for category in category_stats:
+        stats = category_stats[category]
+        stats['avg_score'] = (
+            stats['total_score'] / stats['count']
+            if stats['count'] > 0
+            else 0.0
+        )
+        # Remove intermediate calculation field
+        del stats['total_score']
+
+    return {
+        'total_experiments': len(results),
+        'avg_score': round(avg_score, 4),
+        'category_stats': category_stats,
+        'timestamp': get_iso_timestamp()
+    }
 
 
 # ============================================================================
@@ -218,53 +287,8 @@ def get_trends():
             'timestamp': str
         }
     """
-    results = load_results()
-
-    if not results:
-        return jsonify({
-            'total_experiments': 0,
-            'avg_score': 0.0,
-            'category_stats': {},
-            'timestamp': get_iso_timestamp()
-        }), 200
-
-    # Calculate overall average score
-    total_score = sum(r.get('success_score', 0) for r in results)
-    avg_score = total_score / len(results) if results else 0.0
-
-    # Calculate category statistics
-    category_stats = {}
-    for result in results:
-        category = result.get('task_category', 'unknown').lower()
-        score = result.get('success_score', 0)
-
-        if category not in category_stats:
-            category_stats[category] = {
-                'count': 0,
-                'total_score': 0,
-                'avg_score': 0.0
-            }
-
-        category_stats[category]['count'] += 1
-        category_stats[category]['total_score'] += score
-
-    # Calculate averages for each category
-    for category in category_stats:
-        stats = category_stats[category]
-        stats['avg_score'] = (
-            stats['total_score'] / stats['count']
-            if stats['count'] > 0
-            else 0.0
-        )
-        # Remove intermediate calculation field
-        del stats['total_score']
-
-    return jsonify({
-        'total_experiments': len(results),
-        'avg_score': round(avg_score, 4),
-        'category_stats': category_stats,
-        'timestamp': get_iso_timestamp()
-    }), 200
+    trends = calculate_trends_stats()
+    return jsonify(trends), 200
 
 
 # ============================================================================
@@ -377,21 +401,32 @@ def handle_connect():
 
 @socketio.on('disconnect')
 def handle_disconnect():
-    """Handle WebSocket client disconnection."""
-    print(f'Client disconnected')
+    """
+    Handle WebSocket client disconnection.
+
+    Note: The background update thread continues running as a daemon thread
+    because:
+    1. It's low CPU cost (sleeps 3 seconds between updates)
+    2. Multiple clients may still be connected
+    3. It simplifies shutdown logic (thread exits when Flask stops)
+
+    A more sophisticated approach could track client count and stop the thread
+    when all clients disconnect, but for MVP this is acceptable.
+    """
+    pass
 
 
 def start_background_updates():
     """
     Start background thread that emits updates to all connected clients.
-    Uses a guard flag to prevent multiple threads.
+    Uses a guard flag with lock to prevent multiple threads (thread-safe).
     """
     global _update_thread_started
 
-    if _update_thread_started:
-        return
-
-    _update_thread_started = True
+    with _thread_lock:
+        if _update_thread_started:
+            return
+        _update_thread_started = True
 
     def emit_updates():
         """Background thread function that emits updates every 3 seconds."""
@@ -401,7 +436,7 @@ def start_background_updates():
 
                 # Get latest results and trends
                 results = load_results(limit=20)
-                trends = get_trends_data()
+                trends = calculate_trends_stats()
 
                 # Emit to all connected clients
                 socketio.emit('results_updated', {
@@ -425,27 +460,6 @@ def start_background_updates():
     print('Background update thread started')
 
 
-def get_trends_data():
-    """
-    Helper function to get trends data without making HTTP request.
-    Returns dict with total_experiments and avg_score.
-    """
-    results = load_results()
-
-    if not results:
-        return {
-            'total_experiments': 0,
-            'avg_score': 0.0
-        }
-
-    # Calculate overall average score
-    total_score = sum(r.get('success_score', 0) for r in results)
-    avg_score = total_score / len(results) if results else 0.0
-
-    return {
-        'total_experiments': len(results),
-        'avg_score': round(avg_score, 4)
-    }
 
 
 # ============================================================================

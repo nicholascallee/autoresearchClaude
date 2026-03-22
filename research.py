@@ -25,6 +25,7 @@ from typing import Optional
 
 import evaluation
 import tasks as task_module
+from config import get_autonomy_level, get_logging_level
 
 
 # ---------------------------------------------------------------------------
@@ -35,7 +36,7 @@ _RESULTS_JSON = Path(__file__).parent / "results.json"
 _RESULTS_TSV = Path(__file__).parent / "results.tsv"
 
 # TSV header written once when file doesn't exist
-_TSV_HEADER = "timestamp\ttask_id\tcategory\tdifficulty\tscore\tstatus\terror_or_note\n"
+_TSV_HEADER = "timestamp\ttask_id\tcategory\tdifficulty\tscore\tstatus\tdecision\terror_or_note\n"
 
 
 # ---------------------------------------------------------------------------
@@ -58,6 +59,7 @@ class ResearchResult:
     success_score: float             # 0.0–1.0
     error: Optional[str]             # None on success
     status: str                      # "RUNNING" | "COMPLETE" | "ERROR"
+    decision: Optional[str] = None   # "KEEP" | "DISCARD" | None (before agent decision)
 
     def to_dict(self) -> dict:
         """Return a JSON-serialisable dict of all fields."""
@@ -65,10 +67,11 @@ class ResearchResult:
 
     def summary_line(self) -> str:
         """Return a one-line human-readable summary."""
+        decision_str = f" | decision={self.decision}" if self.decision else ""
         return (
             f"[{self.status}] {self.task_id} | category={self.task_category} "
             f"| difficulty={self.task_difficulty} | score={self.success_score:.4f} "
-            f"| time={self.execution_time:.1f}s | output_len={self.output_length}"
+            f"| time={self.execution_time:.1f}s | output_len={self.output_length}{decision_str}"
         )
 
 
@@ -137,10 +140,11 @@ def _append_tsv(result: ResearchResult) -> None:
         if write_header:
             fh.write(_TSV_HEADER)
         error_col = result.error or ""
+        decision_col = result.decision or ""
         fh.write(
             f"{result.timestamp}\t{result.task_id}\t{result.task_category}\t"
             f"{result.task_difficulty}\t{result.success_score}\t"
-            f"{result.status}\t{error_col}\n"
+            f"{result.status}\t{decision_col}\t{error_col}\n"
         )
 
 
@@ -182,14 +186,32 @@ def main() -> ResearchResult:
     Orchestrate one full research loop iteration.
 
     Steps:
-      1. Generate a unique task ID + pick a random task
-      2. Run Claude Code CLI
-      3. Evaluate output
-      4. Build ResearchResult
-      5. Print summary
-      6. Persist to results.json and results.tsv
-      7. Return ResearchResult
+      1. Initialize agent with config settings
+      2. Generate a unique task ID + pick a random task
+      3. Run Claude Code CLI
+      4. Evaluate output
+      5. Build ResearchResult
+      6. Agent decides KEEP/DISCARD
+      7. Print summary
+      8. Persist to results.json and results.tsv
+      9. Check if agent should suggest modifications (every 20 results)
+      10. Return ResearchResult
     """
+    # --- 0. Initialize agent with config ---
+    # Import here to avoid circular imports
+    from agent import Agent
+    autonomy_level = get_autonomy_level()
+    agent = Agent(autonomy_level=autonomy_level)
+
+    # Apply logging verbosity from config
+    logging_level = get_logging_level()
+    if logging_level == "quiet":
+        import logging
+        logging.getLogger().setLevel(logging.ERROR)
+    elif logging_level == "verbose":
+        import logging
+        logging.getLogger().setLevel(logging.DEBUG)
+
     # --- 1. Generate task ---
     now_ts = datetime.now(tz=timezone.utc)
     task_id = f"exp_{int(now_ts.timestamp())}"
@@ -227,6 +249,7 @@ def main() -> ResearchResult:
             success_score=0.0,
             error=task_error,
             status="ERROR",
+            decision=None,
         )
         _append_tsv(result)
         _save_json(result)
@@ -276,15 +299,38 @@ def main() -> ResearchResult:
         success_score=success_score,
         error=error,
         status=status,
+        decision=None,  # Will be set after agent review
     )
 
-    # --- 5. Print summary ---
-    print(result.summary_line())
+    # --- 5. Agent decides KEEP/DISCARD ---
+    keep = agent.decide_keep_or_discard(result)
+    result.decision = "KEEP" if keep else "DISCARD"
 
-    # --- 6. Persist ---
+    # --- 6. Print summary ---
+    print(result.summary_line())
+    print(f"[AGENT] Decision: {result.decision}")
+
+    # --- 7. Persist ---
     _save_json(result)
     _append_tsv(result)
     print(f"Results saved -> {_RESULTS_JSON}  /  {_RESULTS_TSV}")
+
+    # --- 8. Every 20 results, check if agent should suggest modifications ---
+    try:
+        from learning import load_results
+        results = load_results()
+        if len(results) % 20 == 0 and len(results) > 0:
+            if agent.should_modify_tasks(min_results=20):
+                suggestions = agent.generate_task_modifications()
+                print("\n" + "=" * 60)
+                print("[AGENT SUGGESTIONS] Task modifications recommended:")
+                print("=" * 60)
+                for i, sugg in enumerate(suggestions, 1):
+                    print(f"  {i}. {sugg}")
+                print("=" * 60 + "\n")
+    except Exception as exc:  # noqa: BLE001
+        # If learning/suggestions fail, just continue silently
+        pass
 
     return result
 

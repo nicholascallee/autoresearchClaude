@@ -1,0 +1,123 @@
+# config.yaml - Autoresearch Agent Configuration
+#
+# This file controls the behavior of the autoresearch agent, including autonomy levels,
+# task selection strategies, and decision thresholds.
+#
+# Modify these settings to customize agent behavior for different phases of operation.
+
+# ==============================================================================
+# Agent Autonomy Level
+# ==============================================================================
+
+autonomy:
+  # Autonomy level controls how the agent makes decisions:
+  #   "semi": Agent suggests changes, waits for user approval before applying
+  #   "full": Agent automatically applies all suggestions (for future overnight runs)
+  level: "semi"
+
+# ==============================================================================
+# Modification Settings
+# ==============================================================================
+# These settings only apply when autonomy.level is "semi"
+
+modifications:
+  # Automatically apply task modifications without asking (expert mode)
+  # Set to true when confident in agent's judgment, false for manual review
+  auto_apply: false
+
+  # Only apply modifications if confidence is high (>= threshold, 0.0-1.0)
+  # Higher values = only apply high-confidence suggestions
+  confidence_threshold: 0.75
+
+  # Minimum number of experiments before allowing task modifications
+  # Prevents suggestions from operating on insufficient data
+  min_results_before_modification: 20
+
+# ==============================================================================
+# Task Selection Strategy
+# ==============================================================================
+
+tasks:
+  # Task selection strategy:
+  #   "adaptive": Favor high-scoring categories (70% exploitation / 30% exploration)
+  #   "balanced": Equal chance all categories (uniform random)
+  #   "random": Pure random task selection
+  selection_strategy: "adaptive"
+
+  # Difficulty selection strategy:
+  #   "random": Pick difficulty 1-10 uniformly at random
+  #   "progressive": Start easy (1-3), gradually progress to harder (7-10)
+  #   "fixed_N": Always pick same difficulty (set difficulty_fixed_value below)
+  difficulty_strategy: "random"
+
+  # If difficulty_strategy is "fixed_N", set the difficulty level here (1-10)
+  # difficulty_fixed_value: 5
+
+# ==============================================================================
+# Scoring & Decision Thresholds
+# ==============================================================================
+
+scoring:
+  # Base threshold for keep/discard decision (0.0-1.0)
+  # Scores >= threshold are kept, scores < threshold are discarded
+  base_threshold: 0.50
+
+  # Category-specific adjustments (added to base threshold)
+  # Positive values = higher bar for keeping results in that category
+  # Negative values = more forgiving (easier to keep)
+  category_adjustments:
+    CODING: 0.00      # Neutral standard
+    ANALYSIS: 0.00    # Neutral standard
+    DESIGN: 0.05      # Slightly higher bar (quality matters)
+    REASONING: -0.05  # More forgiving (partial reasoning valuable)
+    TRADING: 0.05     # Higher bar (financial decisions critical)
+    INVESTING: 0.05   # Higher bar (financial decisions critical)
+    MARKETING: 0.00   # Neutral standard
+
+  # Difficulty adjustments (added to base threshold)
+  # Positive values = higher bar (harder tasks held to same standard)
+  # Negative values = lower bar (harder tasks more forgiving)
+  # This encourages tackling difficult problems even if scoring slightly lower
+  difficulty_adjustments:
+    easy:     0.15    # Easy tasks: higher standard (+0.15)
+    medium:   0.00    # Medium tasks: neutral
+    hard:    -0.20    # Hard tasks: more forgiving (-0.20)
+
+# ==============================================================================
+# Logging & Output
+# ==============================================================================
+
+logging:
+  # Verbosity level:
+  #   "quiet": Minimal output, only errors
+  #   "normal": Standard operation logs (default)
+  #   "verbose": Detailed logging for debugging
+  level: "normal"
+
+  # Log keep/discard decisions to console
+  show_decisions: true
+
+  # Log agent suggestions to console
+  show_suggestions: true
+
+# ==============================================================================
+# Future: Overnight Scheduler Settings (for Phase 4)
+# ==============================================================================
+# These settings are placeholders for Phase 4 (overnight batch mode)
+# Currently unused; will be implemented in future phases
+
+scheduler:
+  # Enable overnight scheduling
+  enabled: false
+
+  # Start time for overnight runs (24-hour format, local time)
+  start_time: "22:00"  # 10 PM
+
+  # Stop time for overnight runs (24-hour format, local time)
+  stop_time: "06:00"   # 6 AM
+
+  # Interval between runs in minutes
+  interval_minutes: 5
+
+  # Maximum number of runs per night
+  max_runs_per_night: 50

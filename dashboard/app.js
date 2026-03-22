@@ -62,8 +62,6 @@ async function fetchWithTimeout(url, timeout = 5000) {
  */
 function initWebSocket() {
     try {
-        console.log('WebSocket: Attempting connection to server...');
-
         // Determine socket server URL
         const socketUrl = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
             ? 'http://localhost:5000'
@@ -79,14 +77,12 @@ function initWebSocket() {
 
         // Connection successful
         socket.on('connect', () => {
-            console.log('WebSocket connected');
             isWebSocketConnected = true;
             setOnlineIndicator();
         });
 
         // Disconnection handler
         socket.on('disconnect', (reason) => {
-            console.log('WebSocket disconnected:', reason);
             isWebSocketConnected = false;
             // Polling will continue as fallback, so don't show offline
         });
@@ -99,7 +95,6 @@ function initWebSocket() {
 
         // Handle results updates from server
         socket.on('results_updated', (data) => {
-            console.log('WebSocket: Results updated');
             if (data.results) {
                 updateResultsTable(data.results);
             }
@@ -110,7 +105,6 @@ function initWebSocket() {
 
         // Handle trends updates from server
         socket.on('trends_updated', (data) => {
-            console.log('WebSocket: Trends updated');
             if (typeof data.total !== 'undefined') {
                 const totalElement = document.getElementById('total-count');
                 if (totalElement) {
@@ -128,10 +122,7 @@ function initWebSocket() {
             }
         });
 
-        // Connection response
-        socket.on('connection_response', (data) => {
-            console.log('WebSocket: Connection confirmed by server', data);
-        });
+        // Connection response (just acknowledge, no action needed)
 
     } catch (error) {
         console.error('WebSocket initialization failed, falling back to polling:', error);
