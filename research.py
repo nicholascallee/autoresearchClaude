@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import signal
 import subprocess
 import sys
 import time
@@ -26,17 +27,23 @@ from typing import Optional
 import evaluation
 import tasks as task_module
 from config import get_autonomy_level, get_logging_level
+from session import SessionManager
 
 
 # ---------------------------------------------------------------------------
-# Paths
+# Paths and Session State
 # ---------------------------------------------------------------------------
 
 _RESULTS_JSON = Path(__file__).parent / "results.json"
 _RESULTS_TSV = Path(__file__).parent / "results.tsv"
+_SESSION_JSON = Path(__file__).parent / "session.json"
 
 # TSV header written once when file doesn't exist
 _TSV_HEADER = "timestamp\ttask_id\tcategory\tdifficulty\tscore\tstatus\tdecision\terror_or_note\n"
+
+# Global session manager (initialized in main)
+_SESSION_MANAGER: Optional[SessionManager] = None
+_SCHEDULER_INSTANCE: Optional[object] = None  # Reference to running scheduler if any
 
 
 # ---------------------------------------------------------------------------
@@ -177,6 +184,40 @@ def _save_json(result: ResearchResult) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Signal Handlers for Graceful Shutdown
+# ---------------------------------------------------------------------------
+
+
+def _handle_shutdown(signum: int, frame: object) -> None:
+    """
+    Handle shutdown signals (SIGTERM, SIGINT) gracefully.
+
+    Saves session state and stops the scheduler if running, then exits cleanly.
+
+    Args:
+        signum: Signal number (SIGTERM=15, SIGINT=2)
+        frame: Current stack frame
+    """
+    print("\n[SHUTDOWN] Received termination signal. Saving session...")
+
+    # Save session state
+    if _SESSION_MANAGER is not None:
+        _SESSION_MANAGER.session["total_runtime"] = _SESSION_MANAGER.get_runtime()
+        _SESSION_MANAGER.save_session()
+
+    # Stop scheduler if running
+    if _SCHEDULER_INSTANCE is not None:
+        try:
+            if hasattr(_SCHEDULER_INSTANCE, "scheduler") and _SCHEDULER_INSTANCE.scheduler.running:
+                _SCHEDULER_INSTANCE.stop()
+        except Exception as e:
+            print(f"[SHUTDOWN] Error stopping scheduler: {e}", file=sys.stderr)
+
+    print("[SHUTDOWN] Complete. Exiting.")
+    sys.exit(0)
+
+
+# ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
 
@@ -186,6 +227,7 @@ def main() -> ResearchResult:
     Orchestrate one full research loop iteration.
 
     Steps:
+      0. Initialize session manager and signal handlers
       1. Initialize scheduler (if enabled in config)
       2. Initialize agent with config settings
       3. Generate a unique task ID + pick a random task
@@ -195,13 +237,25 @@ def main() -> ResearchResult:
       7. Agent decides KEEP/DISCARD
       8. Print summary
       9. Persist to results.json and results.tsv
-      10. Check if agent should suggest modifications (every 20 results)
-      11. Return ResearchResult
+      10. Update session state and save
+      11. Check if agent should suggest modifications (every 20 results)
+      12. Return ResearchResult
 
     If scheduler is enabled, this function runs in a loop via APScheduler.
     Otherwise, executes a single research iteration and returns.
     """
-    # --- 0. Check if running under scheduler ---
+    # --- 0. Initialize session manager and signal handlers ---
+    global _SESSION_MANAGER, _SCHEDULER_INSTANCE
+    _SESSION_MANAGER = SessionManager(session_file=_SESSION_JSON)
+
+    # Register signal handlers for graceful shutdown (only on first call)
+    if not hasattr(main, "_signals_registered"):
+        main._signals_registered = True  # type: ignore
+        signal.signal(signal.SIGTERM, _handle_shutdown)
+        signal.signal(signal.SIGINT, _handle_shutdown)
+        print("[SIGNAL] Graceful shutdown handlers registered")
+
+    # --- 0b. Check if running under scheduler ---
     import yaml
     config_path = Path(__file__).parent / "config.yaml"
     scheduler_config = {}
@@ -216,6 +270,7 @@ def main() -> ResearchResult:
         from scheduler import ResearchScheduler
 
         scheduler = ResearchScheduler(config_path=config_path)
+        _SCHEDULER_INSTANCE = scheduler  # Store reference for shutdown handler
         try:
             scheduler.start()
             print("[SCHEDULER] Scheduler started. Running research tasks...")
@@ -349,6 +404,13 @@ def main() -> ResearchResult:
     _save_json(result)
     _append_tsv(result)
     print(f"Results saved -> {_RESULTS_JSON}  /  {_RESULTS_TSV}")
+
+    # --- 7b. Update session state ---
+    if _SESSION_MANAGER is not None:
+        _SESSION_MANAGER.update_tasks_completed(1)
+        _SESSION_MANAGER.session["total_runtime"] = _SESSION_MANAGER.get_runtime()
+        _SESSION_MANAGER.save_session()
+        print(f"[SESSION] Tasks completed: {_SESSION_MANAGER.session['tasks_completed']} | Runtime: {_SESSION_MANAGER.get_runtime():.1f}s")
 
     # --- 8. Every 20 results, check if agent should suggest modifications ---
     try:
