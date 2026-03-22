@@ -1,114 +1,258 @@
-# autoresearch
+# autoresearch — Phase 1: Autonomous Research Agent
 
-This is an experiment to have the LLM do its own research.
+## Overview
 
-## Setup
+autoresearch is a system that autonomously runs research tasks using Claude Code CLI, collecting results and metrics for analysis. It generates diverse research challenges across seven different categories, submits them to Claude Code, evaluates the responses, and logs results to both JSON and TSV formats. No GPU required — this is a pure research orchestration system.
 
-To set up a new experiment, work with the user to:
+## Task Categories
 
-1. **Agree on a run tag**: propose a tag based on today's date (e.g. `mar5`). The branch `autoresearch/<tag>` must not already exist — this is a fresh run.
-2. **Create the branch**: `git checkout -b autoresearch/<tag>` from current master.
-3. **Read the in-scope files**: The repo is small. Read these files for full context:
-   - `README.md` — repository context.
-   - `prepare.py` — fixed constants, data prep, tokenizer, dataloader, evaluation. Do not modify.
-   - `train.py` — the file you modify. Model architecture, optimizer, training loop.
-4. **Verify data exists**: Check that `~/.cache/autoresearch/` contains data shards and a tokenizer. If not, tell the human to run `uv run prepare.py`.
-5. **Initialize results.tsv**: Create `results.tsv` with just the header row. The baseline will be recorded after the first run.
-6. **Confirm and go**: Confirm setup looks good.
+autoresearch includes 7 diverse research categories:
 
-Once you get confirmation, kick off the experimentation.
+1. **CODING_TASKS** — Algorithm & data structure challenges
+   Implement algorithms, analyze complexity, solve coding problems.
 
-## Experimentation
+2. **ANALYSIS_TASKS** — Code review, debugging, complexity analysis
+   Review code quality, identify bugs, optimize performance.
 
-Each experiment runs on a single GPU. The training script runs for a **fixed time budget of 5 minutes** (wall clock training time, excluding startup/compilation). You launch it simply as: `uv run train.py`.
+3. **DESIGN_TASKS** — System design & architecture challenges
+   Design scalable systems, architect solutions, evaluate trade-offs.
 
-**What you CAN do:**
-- Modify `train.py` — this is the only file you edit. Everything is fair game: model architecture, optimizer, hyperparameters, training loop, batch size, model size, etc.
+4. **REASONING_TASKS** — Theoretical computer science concepts
+   Explore proofs, analyze theory, solve abstract problems.
 
-**What you CANNOT do:**
-- Modify `prepare.py`. It is read-only. It contains the fixed evaluation, data loading, tokenizer, and training constants (time budget, sequence length, etc).
-- Install new packages or add dependencies. You can only use what's already in `pyproject.toml`.
-- Modify the evaluation harness. The `evaluate_bpb` function in `prepare.py` is the ground truth metric.
+5. **TRADING_TASKS** — Quantitative trading analysis
+   Analyze trading strategies, backtest approaches, evaluate market mechanics.
 
-**The goal is simple: get the lowest val_bpb.** Since the time budget is fixed, you don't need to worry about training time — it's always 5 minutes. Everything is fair game: change the architecture, the optimizer, the hyperparameters, the batch size, the model size. The only constraint is that the code runs without crashing and finishes within the time budget.
+6. **INVESTING_TASKS** — Investment analysis and valuation
+   Analyze financial statements, calculate valuations, evaluate investments.
 
-**VRAM** is a soft constraint. Some increase is acceptable for meaningful val_bpb gains, but it should not blow up dramatically.
+7. **MARKETING_TASKS** — Go-to-market & marketing strategy
+   Develop marketing plans, segment audiences, design campaigns.
 
-**Simplicity criterion**: All else being equal, simpler is better. A small improvement that adds ugly complexity is not worth it. Conversely, removing something and getting equal or better results is a great outcome — that's a simplification win. When evaluating whether to keep a change, weigh the complexity cost against the improvement magnitude. A 0.001 val_bpb improvement that adds 20 lines of hacky code? Probably not worth it. A 0.001 val_bpb improvement from deleting code? Definitely keep. An improvement of ~0 but much simpler code? Keep.
+## Difficulty Scale (1-10)
 
-**The first run**: Your very first run should always be to establish the baseline, so you will run the training script as is.
+Tasks are rated on a 1-10 difficulty scale:
 
-## Output format
+- **1-3: Easy** — Beginner-friendly tasks. Basic implementations, fundamental concepts, straightforward analysis.
+- **4-7: Medium** — Intermediate complexity. Non-trivial algorithms, moderate system design, deeper analysis.
+- **8-10: Hard** — Advanced challenges. Complex algorithms, large-scale system design, cutting-edge techniques.
 
-Once the script finishes it prints a summary like this:
+## The Core Loop
+
+The autoresearch system runs an autonomous loop:
 
 ```
+┌─────────────────────────────────────────┐
+│ 1. Generate random research task        │
+│    (from task pool)                     │
+└────────────┬────────────────────────────┘
+             │
+┌────────────▼─────────────────────────────┐
+│ 2. Run Claude Code CLI with task prompt  │
+│    (subprocess call with timeout)        │
+└────────────┬─────────────────────────────┘
+             │
+┌────────────▼──────────────────────────────┐
+│ 3. Evaluate output                        │
+│    (success_score 0.0–1.0)                │
+└────────────┬───────────────────────────────┘
+             │
+┌────────────▼──────────────────────────────────┐
+│ 4. Log results to results.json                │
+│    & results.tsv                             │
+└────────────┬───────────────────────────────────┘
+             │
+┌────────────▼──────────────────────────────────┐
+│ 5. (Optional) Auto-commit to git with score  │
+│    in commit message                         │
+└──────────────────────────────────────────────┘
+```
+
+### Results Format
+
+Results are logged to two files:
+
+**results.json** — Full record with all metadata
+```json
+[
+  {
+    "task_id": "exp_1711152600",
+    "task_category": "coding",
+    "task_difficulty": 5,
+    "timestamp": "2026-03-22T15:30:00+00:00",
+    "execution_time": 12.345,
+    "max_time_budget": 300,
+    "claude_output": "...",
+    "output_length": 2048,
+    "success_score": 0.85,
+    "status": "COMPLETE"
+  }
+]
+```
+
+**results.tsv** — Tab-separated for easy analysis in Excel/R
+```
+timestamp	task_id	category	difficulty	score	status	error_or_note
+2026-03-22T15:30:00	exp_1711152600	coding	5	0.85	COMPLETE
+```
+
+## How to Run
+
+### Single Research Iteration
+
+Run one autonomous research task:
+
+```bash
+uv run research.py
+```
+
+Output:
+```
+Running task: exp_1711152600  [coding / difficulty 5]
+Time budget : 300s
 ---
-val_bpb:          0.997900
-training_seconds: 300.1
-total_seconds:    325.9
-peak_vram_mb:     45060.2
-mfu_percent:      39.80
-total_tokens_M:   499.6
-num_steps:        953
-num_params_M:     50.3
-depth:            8
+[COMPLETE] exp_1711152600 | category=coding | difficulty=5 | score=0.8500 | time=12.3s | output_len=2048
+Results saved -> results.json / results.tsv
 ```
 
-Note that the script is configured to always stop after 5 minutes, so depending on the computing platform of this computer the numbers might look different. You can extract the key metric from the log file:
+### Run Continuously (Recommended)
 
-```
-grep "^val_bpb:" run.log
-```
+Run the loop multiple times in a shell:
 
-## Logging results
+```bash
+# Run 10 experiments
+for i in {1..10}; do uv run research.py; done
 
-When an experiment is done, log it to `results.tsv` (tab-separated, NOT comma-separated — commas break in descriptions).
-
-The TSV has a header row and 5 columns:
-
-```
-commit	val_bpb	memory_gb	status	description
+# Or run indefinitely until interrupted
+while true; do uv run research.py; sleep 2; done
 ```
 
-1. git commit hash (short, 7 chars)
-2. val_bpb achieved (e.g. 1.234567) — use 0.000000 for crashes
-3. peak memory in GB, round to .1f (e.g. 12.3 — divide peak_vram_mb by 1024) — use 0.0 for crashes
-4. status: `keep`, `discard`, or `crash`
-5. short text description of what this experiment tried
+### Pick a Specific Difficulty
 
-Example:
+Select tasks at a particular difficulty level:
 
+```bash
+python3 -c "
+from tasks import get_task_by_difficulty
+from research import run_claude_task, ResearchResult
+import evaluation
+import json
+from datetime import datetime, timezone
+
+# Get a task at difficulty 8 (hard)
+task = get_task_by_difficulty(difficulty=8)
+print(f'Generated task: {task.task_id} [{task.category} / diff {task.difficulty}]')
+
+# Run it
+output, elapsed = run_claude_task(task.to_claude_prompt(), timeout_seconds=task.max_time_seconds)
+score = evaluation.evaluate_output(output, task.category, task.difficulty)
+
+# Log result
+result = ResearchResult(
+    task_id=task.task_id,
+    task_category=task.category,
+    task_difficulty=task.difficulty,
+    timestamp=datetime.now(tz=timezone.utc).isoformat(timespec='seconds'),
+    execution_time=elapsed,
+    max_time_budget=task.max_time_seconds,
+    claude_output=output[:1000],
+    output_length=len(output),
+    success_score=score,
+    error=None,
+    status='COMPLETE' if not output.startswith('[ERROR') else 'ERROR',
+)
+print(f'Score: {score:.4f}')
+"
 ```
-commit	val_bpb	memory_gb	status	description
-a1b2c3d	0.997900	44.0	keep	baseline
-b2c3d4e	0.993200	44.2	keep	increase LR to 0.04
-c3d4e5f	1.005000	44.0	discard	switch to GeLU activation
-d4e5f6g	0.000000	0.0	crash	double model width (OOM)
+
+### View Results
+
+**JSON results** (full detail):
+```bash
+cat results.json | python3 -m json.tool | head -50
 ```
 
-## The experiment loop
+**TSV results** (quick summary):
+```bash
+cat results.tsv
+```
 
-The experiment runs on a dedicated branch (e.g. `autoresearch/mar5` or `autoresearch/mar5-gpu0`).
+**Count completions**:
+```bash
+grep COMPLETE results.tsv | wc -l
+```
 
-LOOP FOREVER:
+**Average score**:
+```bash
+python3 -c "
+import json
+results = json.load(open('results.json'))
+complete = [r for r in results if r['status'] == 'COMPLETE']
+print(f'Average score: {sum(r[\"success_score\"] for r in complete) / len(complete):.4f}')
+"
+```
 
-1. Look at the git state: the current branch/commit we're on
-2. Tune `train.py` with an experimental idea by directly hacking the code.
-3. git commit
-4. Run the experiment: `uv run train.py > run.log 2>&1` (redirect everything — do NOT use tee or let output flood your context)
-5. Read out the results: `grep "^val_bpb:\|^peak_vram_mb:" run.log`
-6. If the grep output is empty, the run crashed. Run `tail -n 50 run.log` to read the Python stack trace and attempt a fix. If you can't get things to work after more than a few attempts, give up.
-7. Record the results in the tsv (NOTE: do not commit the results.tsv file, leave it untracked by git)
-8. If val_bpb improved (lower), you "advance" the branch, keeping the git commit
-9. If val_bpb is equal or worse, you git reset back to where you started
+### Git Integration (Optional)
 
-The idea is that you are a completely autonomous researcher trying things out. If they work, keep. If they don't, discard. And you're advancing the branch so that you can iterate. If you feel like you're getting stuck in some way, you can rewind but you should probably do this very very sparingly (if ever).
+You can auto-commit results to git:
 
-**Timeout**: Each experiment should take ~5 minutes total (+ a few seconds for startup and eval overhead). If a run exceeds 10 minutes, kill it and treat it as a failure (discard and revert).
+```bash
+#!/bin/bash
+while true; do
+  uv run research.py
+  last_score=$(tail -1 results.tsv | awk -F'\t' '{print $5}')
+  git add results.json results.tsv
+  git commit -m "research: exp completed with score=$last_score" || true
+  sleep 2
+done
+```
 
-**Crashes**: If a run crashes (OOM, or a bug, or etc.), use your judgment: If it's something dumb and easy to fix (e.g. a typo, a missing import), fix it and re-run. If the idea itself is fundamentally broken, just skip it, log "crash" as the status in the tsv, and move on.
+This creates a git history of experiments:
+```bash
+git log --oneline
+# 7a1b2c3 research: exp completed with score=0.7250
+# 8b2c3d4 research: exp completed with score=0.6800
+# 9c3d4e5 research: exp completed with score=0.8100
+```
 
-**NEVER STOP**: Once the experiment loop has begun (after the initial setup), do NOT pause to ask the human if you should continue. Do NOT ask "should I keep going?" or "is this a good stopping point?". The human might be asleep, or gone from a computer and expects you to continue working *indefinitely* until you are manually stopped. You are autonomous. If you run out of ideas, think harder — read papers referenced in the code, re-read the in-scope files for new angles, try combining previous near-misses, try more radical architectural changes. The loop runs until the human interrupts you, period.
+## Configuration
 
-As an example use case, a user might leave you running while they sleep. If each experiment takes you ~5 minutes then you can run approx 12/hour, for a total of about 100 over the duration of the average human sleep. The user then wakes up to experimental results, all completed by you while they slept!
+Adjust task difficulty or time budget in `tasks.py`:
+
+```python
+# In tasks.py, modify a task definition:
+ResearchTask(
+    task_id="coding-001",
+    category=CATEGORY_CODING,
+    prompt="...",
+    success_criteria=[...],
+    difficulty=5,        # Change difficulty
+    max_time_seconds=300  # Change time budget (default 5 min)
+)
+```
+
+## Next Steps (Future Phases)
+
+- **Phase 2**: Autonomous learning — agent learns which categories/difficulty levels work best, adapts strategy
+- **Phase 3**: Dashboard — monitor live experiments at http://localhost:5000
+- **Phase 4**: Overnight scheduler — run experiments on a fixed schedule
+- **Phase 5**: Automated reporting — email summaries, trend analysis
+- **Phase 6**: Production hardening — error recovery, monitoring, distributed execution
+
+## Troubleshooting
+
+**"claude CLI not found"**
+```bash
+# Install Claude Code CLI
+npm install -g @anthropic-ai/claude-code
+```
+
+**Task timeouts**
+Increase `max_time_seconds` in the task definition or reduce complexity.
+
+**Low scores consistently**
+Check evaluation criteria in `evaluation.py` — adjust weights if needed.
+
+**Results not saving**
+Verify write permissions in the autoresearch directory.
+
