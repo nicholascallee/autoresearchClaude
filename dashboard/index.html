@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AutoResearch Dashboard</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- Navigation Bar -->
+    <nav class="navbar">
+        <div class="navbar-container">
+            <div class="navbar-left">
+                <h1 class="navbar-title">AutoResearch Dashboard</h1>
+            </div>
+            <div class="navbar-right">
+                <div class="status-indicator">
+                    <span id="status-dot" class="status-dot online"></span>
+                    <span id="status-text" class="status-text">Online</span>
+                </div>
+                <div class="last-update">
+                    Last updated: <span id="last-update-time">--:--:--</span>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="main-content">
+        <!-- Stats Panel Section -->
+        <section class="stats-panel">
+            <h2 class="section-title">Overview</h2>
+            <div class="stats-grid">
+                <!-- Total Experiments Card -->
+                <div class="stat-card">
+                    <div class="stat-label">Total Experiments</div>
+                    <div class="stat-value" id="total-count">0</div>
+                    <div class="stat-subtext">All-time</div>
+                </div>
+
+                <!-- Average Score Card -->
+                <div class="stat-card">
+                    <div class="stat-label">Average Score</div>
+                    <div class="stat-value" id="avg-score">0.00</div>
+                    <div class="stat-subtext">0.0 - 1.0 scale</div>
+                </div>
+
+                <!-- Autonomy Mode Card -->
+                <div class="stat-card">
+                    <div class="stat-label">Autonomy Mode</div>
+                    <div class="stat-value" id="autonomy-mode">semi</div>
+                    <div class="stat-subtext">Current setting</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Results Table Section -->
+        <section class="results-section">
+            <h2 class="section-title">Latest Results</h2>
+            <div class="table-container">
+                <table class="results-table">
+                    <thead>
+                        <tr>
+                            <th>Task ID</th>
+                            <th>Category</th>
+                            <th>Difficulty</th>
+                            <th>Score</th>
+                            <th>Decision</th>
+                            <th>Execution Time</th>
+                        </tr>
+                    </thead>
+                    <tbody id="results-body">
+                        <!-- Rows will be inserted here by JavaScript -->
+                    </tbody>
+                </table>
+                <div id="empty-message" class="empty-message" style="display: none;">
+                    No results yet. Run experiments to populate the dashboard.
+                </div>
+            </div>
+        </section>
+
+        <!-- Category Breakdown Section -->
+        <section class="category-section">
+            <h2 class="section-title">Category Breakdown</h2>
+            <div class="category-grid" id="category-breakdown">
+                <!-- Category cards will be inserted here by JavaScript -->
+            </div>
+            <div id="empty-categories-message" class="empty-message" style="display: none;">
+                No categories available yet.
+            </div>
+        </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <p>AutoResearch v1.0 | Real-time autonomous research agent monitoring</p>
+    </footer>
+
+    <script src="app.js"></script>
+</body>
+</html>
