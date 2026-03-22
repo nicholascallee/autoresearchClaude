@@ -23,7 +23,8 @@ let isRefreshing = false;
 let apiHealth = {
     trends: false,
     results: false,
-    config: false
+    config: false,
+    scheduler: false
 };
 
 // WebSocket management
@@ -241,6 +242,42 @@ async function fetchConfig() {
     }
 }
 
+/**
+ * Fetch scheduler status from the backend
+ * Issue #2: Uses fetchWithTimeout
+ * Issue #4: Validates required fields before using
+ * Issue #5: Updates health status
+ */
+async function fetchScheduler() {
+    try {
+        const response = await fetchWithTimeout(`${API_BASE}/scheduler`);
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+        const data = await response.json();
+
+        // Issue #4: Validate required fields
+        if (typeof data.enabled !== 'boolean') {
+            console.warn('Invalid scheduler data from API');
+            data.enabled = false;
+        }
+        if (typeof data.total_runtime !== 'number') {
+            data.total_runtime = 0;
+        }
+        if (typeof data.mode !== 'string') {
+            data.mode = '--';
+        }
+
+        updateSchedulerPanel(data);
+        updateApiHealth('scheduler', true);
+        return data;
+    } catch (error) {
+        console.error('Error fetching scheduler:', error);
+        updateApiHealth('scheduler', false);
+        return null;
+    }
+}
+
 // ============================================================================
 // DOM Update Functions
 // ============================================================================
@@ -273,6 +310,47 @@ function updateConfigDisplay(data) {
     const autonomyElement = document.getElementById('autonomy-mode');
     if (autonomyElement) {
         autonomyElement.textContent = (data.autonomy_level || 'semi').toUpperCase();
+    }
+}
+
+/**
+ * Update the scheduler panel with scheduler status data
+ */
+function updateSchedulerPanel(data) {
+    // Update scheduler status
+    const statusElement = document.getElementById('scheduler-status');
+    if (statusElement) {
+        statusElement.textContent = data.enabled ? 'active' : 'inactive';
+    }
+
+    // Update scheduler mode
+    const modeElement = document.getElementById('scheduler-mode');
+    if (modeElement) {
+        modeElement.textContent = data.mode || '--';
+    }
+
+    // Update next run time
+    const nextRunElement = document.getElementById('next-run-time');
+    if (nextRunElement) {
+        if (data.next_job_time) {
+            try {
+                const nextRunDate = new Date(data.next_job_time);
+                nextRunElement.textContent = nextRunDate.toLocaleTimeString();
+            } catch (error) {
+                nextRunElement.textContent = '--:--:--';
+            }
+        } else {
+            nextRunElement.textContent = '--:--:--';
+        }
+    }
+
+    // Update runtime (convert seconds to hours and minutes)
+    const runtimeElement = document.getElementById('runtime');
+    if (runtimeElement) {
+        const totalSeconds = data.total_runtime || 0;
+        const hours = Math.floor(totalSeconds / 3600);
+        const minutes = Math.floor((totalSeconds % 3600) / 60);
+        runtimeElement.textContent = `${hours}h ${minutes}m`;
     }
 }
 
@@ -463,7 +541,8 @@ async function refreshDashboard() {
         await Promise.all([
             fetchTrends(),
             fetchResults(),
-            fetchConfig()
+            fetchConfig(),
+            fetchScheduler()
         ]);
     } finally {
         isRefreshing = false;

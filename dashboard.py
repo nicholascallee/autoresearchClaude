@@ -17,6 +17,7 @@ import yaml
 import os
 import threading
 import time
+from scheduler import ResearchScheduler
 
 # Initialize Flask app with static file configuration
 # Serve static files from dashboard folder
@@ -321,6 +322,49 @@ def get_config():
         'current_strategy': current_strategy,
         'timestamp': get_iso_timestamp()
     }), 200
+
+
+@app.route('/api/scheduler', methods=['GET'])
+def get_scheduler():
+    """
+    Get current scheduler status and information.
+
+    Returns:
+        {
+            'enabled': bool,
+            'is_running': bool,
+            'is_paused': bool,
+            'mode': str,
+            'start_time': str (ISO datetime) or None,
+            'total_runtime': float (seconds),
+            'job_count': int,
+            'next_job_time': str (ISO datetime) or None,
+            'current_time': str (ISO datetime),
+            'timestamp': str
+        }
+    """
+    try:
+        scheduler = ResearchScheduler()
+        schedule_info = scheduler.get_schedule_info()
+
+        return jsonify({
+            'enabled': schedule_info.get('enabled', False),
+            'is_running': schedule_info.get('is_running', False),
+            'is_paused': schedule_info.get('is_paused', False),
+            'mode': schedule_info.get('mode', '--'),
+            'start_time': schedule_info.get('start_time'),
+            'total_runtime': schedule_info.get('total_runtime_seconds', 0.0),
+            'job_count': schedule_info.get('job_count', 0),
+            'next_job_time': schedule_info.get('next_job_time'),
+            'current_time': get_iso_timestamp(),
+            'timestamp': get_iso_timestamp()
+        }), 200
+
+    except Exception as e:
+        return jsonify({
+            'error': f'Failed to get scheduler status: {str(e)}',
+            'timestamp': get_iso_timestamp()
+        }), 500
 
 
 # ============================================================================
