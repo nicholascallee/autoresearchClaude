@@ -186,17 +186,52 @@ def main() -> ResearchResult:
     Orchestrate one full research loop iteration.
 
     Steps:
-      1. Initialize agent with config settings
-      2. Generate a unique task ID + pick a random task
-      3. Run Claude Code CLI
-      4. Evaluate output
-      5. Build ResearchResult
-      6. Agent decides KEEP/DISCARD
-      7. Print summary
-      8. Persist to results.json and results.tsv
-      9. Check if agent should suggest modifications (every 20 results)
-      10. Return ResearchResult
+      1. Initialize scheduler (if enabled in config)
+      2. Initialize agent with config settings
+      3. Generate a unique task ID + pick a random task
+      4. Run Claude Code CLI
+      5. Evaluate output
+      6. Build ResearchResult
+      7. Agent decides KEEP/DISCARD
+      8. Print summary
+      9. Persist to results.json and results.tsv
+      10. Check if agent should suggest modifications (every 20 results)
+      11. Return ResearchResult
+
+    If scheduler is enabled, this function runs in a loop via APScheduler.
+    Otherwise, executes a single research iteration and returns.
     """
+    # --- 0. Check if running under scheduler ---
+    import yaml
+    config_path = Path(__file__).parent / "config.yaml"
+    scheduler_config = {}
+    if config_path.exists():
+        with config_path.open("r", encoding="utf-8") as fh:
+            raw_config = yaml.safe_load(fh) or {}
+        scheduler_config = raw_config.get("scheduler", {})
+
+    # If this is the first call and scheduler is enabled, initialize and start it
+    if scheduler_config.get("enabled", False) and not hasattr(main, "_scheduler_started"):
+        main._scheduler_started = True  # type: ignore
+        from scheduler import ResearchScheduler
+
+        scheduler = ResearchScheduler(config_path=config_path)
+        try:
+            scheduler.start()
+            print("[SCHEDULER] Scheduler started. Running research tasks...")
+            # Keep the process alive while scheduler runs
+            try:
+                while scheduler.scheduler.running:
+                    time.sleep(1)
+            except KeyboardInterrupt:
+                print("\n[SCHEDULER] Received interrupt. Initiating graceful shutdown...")
+                scheduler.stop()
+                print("[SCHEDULER] Graceful shutdown complete.")
+                sys.exit(0)
+        except Exception as e:
+            print(f"[SCHEDULER] Failed to start scheduler: {e}", file=sys.stderr)
+            sys.exit(1)
+
     # --- 0. Initialize agent with config ---
     # Import here to avoid circular imports
     from agent import Agent
