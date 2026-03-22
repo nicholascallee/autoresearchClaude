@@ -376,5 +376,61 @@
     "error": null,
     "status": "COMPLETE",
     "decision": "KEEP"
+  },
+  {
+    "task_id": "exp_1774220849",
+    "task_category": "design",
+    "task_difficulty": 8,
+    "timestamp": "2026-03-22T23:07:29+00:00",
+    "execution_time": 3.167,
+    "max_time_budget": 360,
+    "claude_output": "",
+    "output_length": 0,
+    "success_score": 0.0,
+    "error": null,
+    "status": "COMPLETE",
+    "decision": "DISCARD"
+  },
+  {
+    "task_id": "exp_1774220859",
+    "task_category": "marketing",
+    "task_difficulty": 5,
+    "timestamp": "2026-03-22T23:07:39+00:00",
+    "execution_time": 3.16,
+    "max_time_budget": 300,
+    "claude_output": "",
+    "output_length": 0,
+    "success_score": 0.0,
+    "error": null,
+    "status": "COMPLETE",
+    "decision": "DISCARD"
+  },
+  {
+    "task_id": "exp_1774220897",
+    "task_category": "design",
+    "task_difficulty": 6,
+    "timestamp": "2026-03-22T23:08:17+00:00",
+    "execution_time": 5.064,
+    "max_time_budget": 360,
+    "claude_output": "",
+    "output_length": 0,
+    "success_score": 0.0,
+    "error": null,
+    "status": "COMPLETE",
+    "decision": "DISCARD"
+  },
+  {
+    "task_id": "exp_1774220905",
+    "task_category": "design",
+    "task_difficulty": 8,
+    "timestamp": "2026-03-22T23:08:25+00:00",
+    "execution_time": 5.068,
+    "max_time_budget": 360,
+    "claude_output": "",
+    "output_length": 0,
+    "success_score": 0.0,
+    "error": null,
+    "status": "COMPLETE",
+    "decision": "DISCARD"
   }
 ]
