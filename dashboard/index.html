@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <!-- Character encoding and viewport settings for proper rendering -->
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <!-- Document metadata -->
+    <meta name="description" content="AutoResearch Dashboard - Real-time monitoring and analytics for autonomous research agents">
+    <meta name="theme-color" content="#0d47a1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="author" content="AutoResearch">
+
+    <!-- Document title shown in browser tab -->
+    <title>AutoResearch Dashboard</title>
+
+    <!-- Stylesheet reference for visual styling -->
+    <link rel="stylesheet" href="style.css">
+
+    <!-- Socket.IO client library for WebSocket support -->
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+</head>
+<body>
+    <!-- Navigation Bar: Contains dashboard title, status indicator, and last update time -->
+    <nav class="navbar" role="navigation" aria-label="Dashboard navigation">
+        <div class="navbar-container">
+            <!-- Left section: Dashboard branding and title -->
+            <div class="navbar-left">
+                <h1 class="navbar-title" id="dashboard-title">AutoResearch Dashboard</h1>
+            </div>
+
+            <!-- Right section: Real-time system status and update information -->
+            <div class="navbar-right" role="region" aria-label="System status region">
+                <!-- Status indicator showing current connection state -->
+                <div class="status-indicator" title="Shows the current system connectivity status">
+                    <span id="status-dot"
+                          class="status-dot online"
+                          role="status"
+                          aria-live="polite"
+                          aria-label="System status indicator"></span>
+                    <span id="status-text"
+                          class="status-text"
+                          aria-label="Status text">Online</span>
+                </div>
+
+                <!-- Last update timestamp displayed in real-time -->
+                <div class="last-update" aria-label="Last update timestamp">
+                    Last updated: <span id="last-update-time" role="status" aria-live="polite">--:--:--</span>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content Area: Contains all dashboard sections and analytics -->
+    <main class="main-content" role="main" aria-label="Dashboard main content">
+        <!-- Stats Panel Section: High-level overview metrics for the autonomous research system -->
+        <section class="stats-panel"
+                 role="region"
+                 aria-label="Overview statistics panel"
+                 aria-describedby="stats-description">
+            <!-- Section title for overview metrics -->
+            <h2 class="section-title" id="stats-description">Overview</h2>
+
+            <!-- Grid container for statistical metric cards -->
+            <div class="stats-grid" role="list" aria-label="Overview statistics">
+
+                <!-- Total Experiments Card: Displays cumulative count of all executed experiments -->
+                <div class="stat-card"
+                     role="listitem"
+                     title="Shows the total number of experiments executed across all time periods">
+                    <div class="stat-label" aria-label="Metric type">Total Experiments</div>
+                    <div class="stat-value"
+                         id="total-count"
+                         role="status"
+                         aria-live="polite"
+                         aria-label="Total experiment count">0</div>
+                    <div class="stat-subtext">All-time</div>
+                </div>
+
+                <!-- Average Score Card: Displays mean performance score of all experiments -->
+                <div class="stat-card"
+                     role="listitem"
+                     title="Shows the average performance score on a 0.0 to 1.0 scale">
+                    <div class="stat-label" aria-label="Metric type">Average Score</div>
+                    <div class="stat-value"
+                         id="avg-score"
+                         role="status"
+                         aria-live="polite"
+                         aria-label="Average performance score">0.00</div>
+                    <div class="stat-subtext">0.0 - 1.0 scale</div>
+                </div>
+
+                <!-- Autonomy Mode Card: Displays current autonomous operation mode setting -->
+                <div class="stat-card"
+                     role="listitem"
+                     title="Shows the current autonomy mode: semi-autonomous or fully autonomous">
+                    <div class="stat-label" aria-label="Metric type">Autonomy Mode</div>
+                    <div class="stat-value"
+                         id="autonomy-mode"
+                         role="status"
+                         aria-live="polite"
+                         aria-label="Current autonomy mode">semi</div>
+                    <div class="stat-subtext">Current setting</div>
+                </div>
+
+            </div>
+        </section>
+
+        <!-- Scheduler Status Section: Displays overnight scheduler information and status -->
+        <section class="scheduler-panel"
+                 role="region"
+                 aria-label="Scheduler status panel"
+                 aria-describedby="scheduler-description">
+            <!-- Section title for scheduler information -->
+            <h2 class="section-title" id="scheduler-description">Scheduler Status</h2>
+
+            <!-- Grid container for scheduler status items -->
+            <div class="scheduler-items" role="list" aria-label="Scheduler status information">
+
+                <!-- Status Item: Shows if scheduler is active/inactive -->
+                <div class="scheduler-item"
+                     role="listitem"
+                     title="Shows the current scheduler operational status">
+                    <label class="scheduler-label">Status</label>
+                    <span id="scheduler-status"
+                          class="scheduler-value"
+                          role="status"
+                          aria-live="polite"
+                          aria-label="Scheduler status">offline</span>
+                </div>
+
+                <!-- Mode Item: Shows the scheduler mode (continuous, daily, hourly) -->
+                <div class="scheduler-item"
+                     role="listitem"
+                     title="Shows the scheduling mode: continuous, daily, or hourly">
+                    <label class="scheduler-label">Mode</label>
+                    <span id="scheduler-mode"
+                          class="scheduler-value"
+                          role="status"
+                          aria-live="polite"
+                          aria-label="Scheduler mode">--</span>
+                </div>
+
+                <!-- Next Run Item: Shows when the scheduler will run next -->
+                <div class="scheduler-item"
+                     role="listitem"
+                     title="Shows the next scheduled execution time">
+                    <label class="scheduler-label">Next Run</label>
+                    <span id="next-run-time"
+                          class="scheduler-value"
+                          role="status"
+                          aria-live="polite"
+                          aria-label="Next run time">--</span>
+                </div>
+
+                <!-- Runtime Item: Shows total accumulated runtime -->
+                <div class="scheduler-item"
+                     role="listitem"
+                     title="Shows the total accumulated runtime since scheduler started">
+                    <label class="scheduler-label">Runtime</label>
+                    <span id="runtime"
+                          class="scheduler-value"
+                          role="status"
+                          aria-live="polite"
+                          aria-label="Total runtime">0h 0m</span>
+                </div>
+
+            </div>
+        </section>
+
+        <!-- Results Table Section: Displays detailed results from executed research tasks -->
+        <section class="results-section"
+                 role="region"
+                 aria-label="Latest results table section"
+                 aria-describedby="results-description">
+            <!-- Section title for latest results -->
+            <h2 class="section-title" id="results-description">Latest Results</h2>
+
+            <!-- Container for the results data table with responsive scrolling -->
+            <div class="table-container" role="region" aria-label="Results table container">
+                <!-- Results table: Shows task execution details and performance metrics -->
+                <table class="results-table"
+                       role="grid"
+                       aria-label="Latest research task results"
+                       summary="Table showing task ID, category, difficulty level, performance score, decision type, and execution time for each research task">
+
+                    <!-- Table header: Column definitions for results data -->
+                    <thead>
+                        <tr role="row">
+                            <!-- Task ID column: Unique identifier for each executed task -->
+                            <th scope="col"
+                                role="columnheader"
+                                aria-label="Task ID"
+                                title="Unique identifier for the research task">Task ID</th>
+
+                            <!-- Category column: Classification of the research task type -->
+                            <th scope="col"
+                                role="columnheader"
+                                aria-label="Task Category"
+                                title="The category or domain of the research task">Category</th>
+
+                            <!-- Difficulty column: Complexity rating of the task -->
+                            <th scope="col"
+                                role="columnheader"
+                                aria-label="Task Difficulty"
+                                title="Difficulty level: Easy, Medium, or Hard">Difficulty</th>
+
+                            <!-- Score column: Performance metric for task execution (0.0 - 1.0) -->
+                            <th scope="col"
+                                role="columnheader"
+                                aria-label="Performance Score"
+                                title="Task performance score on a 0.0 to 1.0 scale">Score</th>
+
+                            <!-- Decision column: Type of decision made during task execution -->
+                            <th scope="col"
+                                role="columnheader"
+                                aria-label="Decision Type"
+                                title="The decision made by the autonomous system">Decision</th>
+
+                            <!-- Execution Time column: Duration of task execution in seconds -->
+                            <th scope="col"
+                                role="columnheader"
+                                aria-label="Execution Time"
+                                title="Time taken to execute the task in seconds">Execution Time</th>
+                        </tr>
+                    </thead>
+
+                    <!-- Table body: Dynamic rows populated by JavaScript with task results -->
+                    <tbody id="results-body" role="rowgroup">
+                        <!-- Rows will be inserted here by JavaScript from the data source -->
+                    </tbody>
+                </table>
+
+                <!-- Empty state message: Displayed when no results are available -->
+                <div id="empty-message"
+                     class="empty-message"
+                     role="status"
+                     aria-live="polite"
+                     style="display: none;">
+                    No results yet. Run experiments to populate the dashboard.
+                </div>
+            </div>
+        </section>
+
+        <!-- Category Breakdown Section: Displays performance metrics aggregated by research category -->
+        <section class="category-section"
+                 role="region"
+                 aria-label="Category breakdown analytics section"
+                 aria-describedby="category-description">
+            <!-- Section title for category analytics -->
+            <h2 class="section-title" id="category-description">Category Breakdown</h2>
+
+            <!-- Grid container for category performance cards -->
+            <div class="category-grid"
+                 id="category-breakdown"
+                 role="list"
+                 aria-label="Category performance metrics">
+                <!-- Category cards will be inserted here by JavaScript with performance data -->
+            </div>
+
+            <!-- Empty state message: Displayed when no category data is available -->
+            <div id="empty-categories-message"
+                 class="empty-message"
+                 role="status"
+                 aria-live="polite"
+                 style="display: none;">
+                No categories available yet.
+            </div>
+        </section>
+    </main>
+
+    <!-- Footer: Application information and version -->
+    <footer class="footer" role="contentinfo" aria-label="Application footer">
+        <p>AutoResearch v1.0 | Real-time autonomous research agent monitoring</p>
+    </footer>
+
+    <!-- Loading indicator: Initially hidden, shown during data fetch operations -->
+    <div id="loading-indicator"
+         class="loading-indicator"
+         role="status"
+         aria-live="polite"
+         aria-hidden="true"
+         style="display: none;">
+        <div class="loading-spinner" aria-label="Loading indicator"></div>
+        <p>Loading research data...</p>
+    </div>
+
+    <!-- JavaScript: Main application logic for dashboard functionality -->
+    <noscript>
+        <div role="alert" class="error-message">
+            <strong>JavaScript Required:</strong> This dashboard requires JavaScript to be enabled in your browser.
+            Please enable JavaScript to view the AutoResearch dashboard.
+        </div>
+    </noscript>
+
+    <!-- Application script: Handles data loading, updates, and user interactions -->
+    <script src="app.js"></script>
+</body>
+</html>

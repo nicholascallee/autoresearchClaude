@@ -1,0 +1,35 @@
+autonomy:
+  level: semi
+logging:
+  level: normal
+  show_decisions: true
+  show_suggestions: true
+modifications:
+  auto_apply: false
+  confidence_threshold: 0.75
+  min_results_before_modification: 20
+scheduler:
+  enabled: false
+  end_time: 06:00
+  max_duration: 28800
+  mode: continuous
+  notification: null
+  pause_interval: 300
+  start_time: '22:00'
+scoring:
+  base_threshold: 0.5
+  category_adjustments:
+    ANALYSIS: 0.0
+    CODING: 0.0
+    DESIGN: 0.05
+    INVESTING: 0.05
+    MARKETING: 0.0
+    REASONING: -0.05
+    TRADING: 0.05
+  difficulty_adjustments:
+    easy: 0.15
+    hard: -0.2
+    medium: 0.0
+tasks:
+  difficulty_strategy: random
+  selection_strategy: adaptive
